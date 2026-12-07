@@ -1,0 +1,45 @@
+{
+    "name": "prettier-py",
+    "version": "1.0.0",
+    "description": "A Python Plugin for Prettier.",
+    "type": "commonjs",
+    "main": "index.js",
+    "scripts": {
+        "test": "node --test"
+    },
+    "allowScripts": {
+        "lefthook": true
+    },
+    "files": [
+        "index.js"
+    ],
+    "engines": {
+        "node": ">=20"
+    },
+    "peerDependencies": {
+        "prettier": "^3.10.2"
+    },
+    "devDependencies": {
+        "lefthook": "^2.3.1",
+        "markdown-link-check": "^3.15.0",
+        "markdownlint-cli2": "^0.24.2",
+        "prettier": "^3.10.2"
+    },
+    "license": "GPL-3.0-only",
+    "keywords": [
+        "prettier",
+        "py",
+        "python",
+        "formatter",
+        "prettier-plugin"
+    ],
+    "homepage": "https://github.com/FreetimeMaker/Prettier-PY#readme",
+    "bugs": {
+        "url": "https://github.com/FreetimeMaker/Prettier-PY/issues"
+    },
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/FreetimeMaker/Prettier-PY.git"
+    },
+    "author": "Freetime Maker"
+}
