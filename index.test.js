@@ -89,6 +89,37 @@ test('formats modern Python syntax without rewriting f-strings', async () => {
     assert.equal(await prettier.format(input, options), expected)
 })
 
+test('formats nested suites after parenthesized with items', async () => {
+    const input = [
+        'def example():',
+        '    with (',
+        '        first() as handle,',
+        '        second(),',
+        '    ):',
+        '        with third():',
+        '            result=handle',
+        '    return result',
+        '',
+    ].join('\n')
+    const expected = input.replace('result=handle', 'result = handle')
+    assert.equal(await prettier.format(input, options), expected)
+    assert.equal(await prettier.format(expected, options), expected)
+})
+
+test('preserves raw f-strings with backslashes before braces', async () => {
+    for (const literal of [
+        String.raw`rf"(\^\{{\}})?"`,
+        String.raw`fr"\{name}"`,
+    ]) {
+        const expected = `result = ${literal}\n`
+        assert.equal(
+            await prettier.format(`result=${literal}`, options),
+            expected
+        )
+        assert.equal(await prettier.format(expected, options), expected)
+    }
+})
+
 test('formats whitespace-only input as an empty file', async () => {
     assert.equal(await prettier.format('  \n', options), '')
 })

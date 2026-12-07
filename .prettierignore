@@ -1,3 +1,5 @@
 node_modules/
 .venv/
 package-lock.json
+/parser/parser.js
+/parser/parser.terms.js

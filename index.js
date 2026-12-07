@@ -1,4 +1,4 @@
-const { parser } = require('@lezer/python')
+const { parser } = require('./parser/parser.js')
 const { doc } = require('prettier')
 
 const { align, group, hardline, indent, line, softline } = doc.builders
