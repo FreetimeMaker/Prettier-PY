@@ -1,70 +1,140 @@
-const { spawn } = require('node:child_process')
+const { parser } = require('@lezer/python')
+const { doc } = require('prettier')
 
-const blackScript = `
-import sys
+const { align, group, hardline, indent, line, softline } = doc.builders
+const lists = new Set([
+    'ArgList',
+    'ParamList',
+    'TypeParamList',
+    'ArrayExpression',
+    'DictionaryExpression',
+    'SetExpression',
+    'TupleExpression',
+])
+const operators = new Set([
+    'ArithOp',
+    'BitOp',
+    'CompareOp',
+    'LogicOp',
+    'in',
+    'is',
+    'not',
+    'and',
+    'or',
+])
+const closing = new Set([')', ']', '}'])
+const horizontal = /^[ \t]*$/
 
-try:
-    import black
-except ModuleNotFoundError as error:
-    if error.name != 'black':
-        raise
-    sys.exit('Black is not installed. Run python -m pip install black with the same Python interpreter.')
-
-source = sys.stdin.buffer.read().decode('utf-8')
-mode = black.Mode(line_length=int(sys.argv[1]), is_pyi=sys.argv[2] == '1')
-try:
-    formatted = black.format_file_contents(source, fast=False, mode=mode)
-except black.NothingChanged:
-    formatted = source
-except black.InvalidInput as error:
-    sys.exit(str(error))
-sys.stdout.buffer.write(formatted.encode('utf-8'))
-`
-
-function formatPython(source, options) {
-    if (!source.trim()) return ''
-
-    const python = process.env.PRETTIER_PY_PYTHON || 'python'
-    const isStub = options.filepath?.toLowerCase().endsWith('.pyi')
-    return new Promise((resolve, reject) => {
-        const child = spawn(
-            python,
-            ['-c', blackScript, String(options.printWidth), isStub ? '1' : '0'],
-            { windowsHide: true }
+function spacing(parent, left, right, original) {
+    if (!horizontal.test(original) || right === 'Comment' || left === 'Comment')
+        return original
+    if (right === ',' || right === ';' || closing.has(right)) return ''
+    if (left === ',' || left === ';') return ' '
+    if (parent === 'FunctionDefinition' && right === 'TypeDef') return ' '
+    if (
+        parent === 'BinaryExpression' &&
+        (operators.has(left) || operators.has(right))
+    )
+        return ' '
+    if (parent === 'AssignStatement' || parent === 'UpdateStatement') {
+        if (
+            left === 'AssignOp' ||
+            right === 'AssignOp' ||
+            left === 'UpdateOp' ||
+            right === 'UpdateOp'
         )
-        let output = ''
-        let errors = ''
-        child.stdout
-            .setEncoding('utf8')
-            .on('data', (chunk) => (output += chunk))
-        child.stderr
-            .setEncoding('utf8')
-            .on('data', (chunk) => (errors += chunk))
-        child.on('error', (error) => {
-            reject(
-                new Error(`Cannot start Python (${python}): ${error.message}`, {
-                    cause: error,
-                })
+            return ' '
+    }
+    if (parent === 'ArgList' || parent === 'ParamList') {
+        if (right === 'AssignOp')
+            return parent === 'ParamList' && left === 'TypeDef' ? ' ' : ''
+    }
+    if (
+        ['DictionaryExpression', 'MappingPattern', 'TypeDef'].includes(parent)
+    ) {
+        if (right === ':') return ''
+        if (left === ':') return ' '
+    }
+    return original
+}
+
+function childrenOf(node) {
+    const children = []
+    for (let child = node.firstChild; child; child = child.nextSibling)
+        children.push(child)
+    return children
+}
+
+function printNode(node, source, options, layout = null) {
+    const raw = source.slice(node.from, node.to)
+    if (node.name === 'TypeDef' && raw.startsWith('->')) {
+        return ['-> ', raw.slice(2).replace(/^[ \t]+/, '')]
+    }
+    // String fragments, escapes, and f-string replacement fields are kept verbatim.
+    if (node.name === 'String' || node.name === 'FormatString') return raw
+    const children = childrenOf(node)
+    if (!children.length) return raw
+
+    const wrap =
+        lists.has(node.name) &&
+        children.length > 2 &&
+        ['(', '[', '{'].includes(children[0].name) &&
+        closing.has(children.at(-1).name) &&
+        children.some((child) => child.name === ',') &&
+        !raw.includes('\n')
+    const parts = []
+    for (const [index, child] of children.entries()) {
+        const previous = children[index - 1]
+        const gap = source.slice(previous?.to ?? node.from, child.from)
+        if (wrap && (index === 1 || index === children.length - 1)) {
+            // The opening and closing breaks are emitted around the contents below.
+        } else if (wrap && previous?.name === ',') {
+            parts.push(line)
+        } else if (
+            previous?.name === 'AssignOp' &&
+            horizontal.test(gap) &&
+            ['ArgList', 'ParamList'].includes(node.name)
+        ) {
+            parts.push(
+                node.name === 'ParamList' &&
+                    children[index - 2]?.name === 'TypeDef'
+                    ? ' '
+                    : ''
             )
-        })
-        child.stdin.on('error', (error) => {
-            // If Python exits early, report its stderr instead of the broken pipe.
-            if (error.code !== 'EPIPE') reject(error)
-        })
-        child.on('close', (code, signal) => {
-            if (code === 0) resolve(output)
-            else
-                reject(
-                    new Error(
-                        `Black failed: ${errors.trim() || (signal ?? `exit code ${code}`)}`
-                    )
-                )
-        })
-        child.stdin.end(source, 'utf8')
-    })
+        } else {
+            parts.push(
+                previous
+                    ? spacing(node.name, previous.name, child.name, gap)
+                    : gap
+            )
+        }
+        parts.push(printNode(child, source, options, wrap ? true : layout))
+    }
+    parts.push(source.slice(children.at(-1).to, node.to))
+    if (!wrap) return parts
+
+    const content = group([
+        parts[1],
+        indent([softline, ...parts.slice(2, -2)]),
+        softline,
+        parts.at(-2),
+    ])
+    if (layout) return content
+
+    const start = source.lastIndexOf('\n', node.from - 1) + 1
+    const prefix = source.slice(start, node.from).match(/^[ \t]*/)[0]
+    const columns = [...prefix].reduce(
+        (width, char) =>
+            char === '\t'
+                ? width + options.tabWidth - (width % options.tabWidth)
+                : width + 1,
+        0
+    )
+    return columns ? align(columns, content) : content
 }
 
 module.exports = {
+    defaultOptions: { printWidth: 79, tabWidth: 4 },
     languages: [
         {
             name: 'Python',
@@ -75,20 +145,51 @@ module.exports = {
     ],
     parsers: {
         python: {
-            astFormat: 'python-output',
-            locStart: () => 0,
-            locEnd: (node) => node.length,
-            async parse(source, options) {
+            astFormat: 'python-cst',
+            locStart: (node) => node.from,
+            locEnd: (node) => node.to,
+            parse(source) {
+                source = source.trimEnd()
+                const tree = parser.parse(source)
+                tree.iterate({
+                    enter(node) {
+                        if (!node.type.isError) return
+                        const before = source.slice(0, node.from).split('\n')
+                        const error = new SyntaxError(
+                            'Invalid or unsupported Python syntax'
+                        )
+                        error.loc = {
+                            start: {
+                                line: before.length,
+                                column: before.at(-1).length + 1,
+                            },
+                        }
+                        throw error
+                    },
+                })
                 return {
-                    length: source.length,
-                    formatted: await formatPython(source, options),
+                    from: 0,
+                    to: source.length,
+                    source,
+                    root: tree.topNode,
                 }
             },
         },
     },
     printers: {
-        'python-output': {
-            print: (path) => path.node.formatted,
+        'python-cst': {
+            print(path, options) {
+                const { root, source } = path.node
+                if (!source) return ''
+                const content = doc.utils.mapDoc(
+                    printNode(root, source, options),
+                    (part) =>
+                        typeof part === 'string'
+                            ? doc.utils.replaceEndOfLine(part)
+                            : part
+                )
+                return [content, hardline]
+            },
         },
     },
 }
